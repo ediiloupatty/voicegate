@@ -1,0 +1,5 @@
+.venv/
+models/
+profile.npy
+config.json
+__pycache__/
