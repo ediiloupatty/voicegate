@@ -110,6 +110,20 @@ class VoiceEngine:
                     best = p
         return best
 
+    def speech_ratio(self, audio16k: np.ndarray) -> float:
+        """Porsi chunk 512-sampel yang terdeteksi ucapan (0..1)."""
+        self.vad.reset_states()
+        hits = 0
+        total = 0
+        with self._torch.no_grad():
+            for i in range(0, len(audio16k) - VAD_CHUNK + 1, VAD_CHUNK):
+                chunk = self._torch.from_numpy(
+                    np.ascontiguousarray(audio16k[i:i + VAD_CHUNK])).float()
+                hits += self.vad(chunk, SR_MODEL).item() >= 0.5
+                total += 1
+        self.vad.reset_states()
+        return hits / total if total else 0.0
+
     def reset_vad(self) -> None:
         self.vad.reset_states()
 

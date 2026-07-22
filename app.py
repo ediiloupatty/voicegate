@@ -70,14 +70,30 @@ def main() -> None:
     except FileNotFoundError:
         sys.exit("profile.npy belum ada — jalankan dulu: .venv\\Scripts\\python enroll.py")
 
+    try:
+        with open("config.json", encoding="utf-8") as f:
+            config = json.load(f)
+    except (FileNotFoundError, ValueError):
+        config = {}
+
     thr_open = args.threshold
     if thr_open is None:
-        try:
-            with open("config.json", encoding="utf-8") as f:
-                thr_open = float(json.load(f)["threshold"])
-        except (FileNotFoundError, KeyError, ValueError):
-            thr_open = 0.40
+        thr_open = float(config.get("threshold", 0.40))
     thr_close = thr_open - CLOSE_DELTA
+
+    # Tanpa --input, pakai mic yang dipakai saat enroll (dicari berdasarkan
+    # nama, karena index perangkat bisa bergeser antar sesi).
+    in_device = args.input
+    if in_device is None and config.get("input_name"):
+        for i, d in enumerate(sd.query_devices()):
+            if d["name"] == config["input_name"] and d["max_input_channels"] > 0:
+                in_device = i
+                break
+        if in_device is None:
+            print(f"Peringatan: mic profil '{config['input_name']}' tidak "
+                  "ditemukan — memakai mic default.")
+        else:
+            print(f"Mic profil: [{in_device}] {config['input_name']}")
 
     if args.monitor:
         out_device = None
@@ -108,7 +124,8 @@ def main() -> None:
         [np.zeros(BLOCK_IO, dtype=np.float32)] * delay_blocks)
     out_lock = threading.Lock()
 
-    stats = {"prob": 0.0, "ema": 0.0, "lag": 0, "underrun": 0, "open": False}
+    stats = {"prob": 0.0, "sim": 0.0, "ema": 0.0, "lag": 0, "underrun": 0,
+             "open": False}
 
     def worker() -> None:
         decim = Decimator()
@@ -137,6 +154,7 @@ def main() -> None:
             if prob >= VAD_ON:
                 silent_blocks = 0
                 sim = cosine(profile, engine.embed(window))
+                stats["sim"] = sim
                 ema = EMA_ALPHA * sim + (1 - EMA_ALPHA) * ema
 
                 if ema >= thr_open:
@@ -214,14 +232,15 @@ def main() -> None:
     print("Bicara untuk membuka gate. Ctrl+C untuk berhenti.\n")
 
     with sd.Stream(samplerate=SR_IO, blocksize=BLOCK_IO, channels=1,
-                   dtype="float32", device=(args.input, out_device),
+                   dtype="float32", device=(in_device, out_device),
                    callback=callback):
         try:
             while True:
                 mark = "TERBUKA " if stats["open"] else "tertutup"
                 print(f"\r  gate: {mark}  ucapan={stats['prob']:.2f}  "
-                      f"kemiripan={stats['ema']:.2f}  antrian={stats['lag']}  "
-                      f"underrun={stats['underrun']}   ", end="", flush=True)
+                      f"kemiripan={stats['sim']:.2f} (rata {stats['ema']:.2f})  "
+                      f"antrian={stats['lag']}  underrun={stats['underrun']}   ",
+                      end="", flush=True)
                 time.sleep(0.25)
         except KeyboardInterrupt:
             print("\nBerhenti.")
